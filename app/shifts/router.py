@@ -240,10 +240,9 @@ def cancel_shifts_batch(
     canceled_shifts = ShiftsService.cancel_shifts_batch(db, shift_ids, current_user)
 
     if not canceled_shifts:
-        log.error(f"Failed to cancel shifts, traceback: {traceback.format_exc()}")
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to cancel shifts"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message":"No se ha eliminado ningún turno: no existen o ya tienen fichajes asociados"}
         )
 
     return [ShiftResponse.from_shift(shift) for shift in canceled_shifts]
@@ -305,12 +304,13 @@ def duplicate_shifts_by_week(
     - No duplica turnos si hay conflictos con turnos existentes
     """
     
-    # Verificar que los años son válidos (no se aceptan años pasados)
-    current_year = datetime.now().year
-    if request.source_year < current_year or request.target_year < current_year:
+    # El destino no puede ser de un año pasado; el origen sí (p. ej. copiar diciembre en enero).
+    # Se compara con el año ISO porque las semanas recibidas son ISO.
+    current_year = datetime.now().isocalendar().year
+    if request.target_year < current_year:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message":f"Los años deben ser iguales o superiores al año actual ({current_year})"}
+            detail={"message":f"El año destino debe ser igual o superior al año actual ({current_year})"}
         )
     
     # Verificar que el departamento existe

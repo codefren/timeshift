@@ -384,7 +384,7 @@ class Users(SQLModel, table=True):
         
         # Obtener subordinados directos (supervisados)
         if self.subordinates:
-            result.update([s.SubordinateID for s in self.subordinates])
+            result.update([s.SubordinateID for s in self.subordinates if s.DeAssignedDate is None or date.today() < s.DeAssignedDate])
 
         if self.has_permission("manage:Users"):
             result.update(self.get_viewable_users_ids(db))
@@ -400,7 +400,7 @@ class Users(SQLModel, table=True):
                 result.update(
                     [u.UserID for u in dept_users if u.DeAssignedDate is None or date.today() < u.DeAssignedDate])
 
-        if self.has_any_permission("update:FirstSubDepartment","update:SubDepartments"):
+        if self.has_any_permission(["update:FirstSubDepartment", "update:SubDepartments"]):
             primary_dept = next((d for d in self.departments if
                                  d.IsPrimary and (d.DeAssignedDate is None or date.today() < d.DeAssignedDate)), None)
             if primary_dept and primary_dept.department:

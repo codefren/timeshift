@@ -38,7 +38,16 @@ def get_actual_worklog(db: SessionDep, user: Users = Depends(get_current_user)) 
 def get_worklogs(db: SessionDep,
                  params: PaginationDep,
                  filters: WorkLogFiltersDep,
+                 current_user: Users = Depends(get_current_user),
                  ) -> WorkLogListResponse:
+    # Sin user_id se devuelven los propios, salvo a quien puede verlo todo.
+    if filters.user_id is None:
+        if not current_user.has_permission("view:All"):
+            filters.user_id = current_user.UserID
+    elif filters.user_id != current_user.UserID \
+            and filters.user_id not in current_user.get_manageable_users_ids(db):
+        raise HTTPException(status_code=403, detail="No tienes permiso para ver los fichajes de este usuario")
+
     params.order = desc if params.order == "desc" else asc
     wls = WorkLogs.list(db, params, filters)
     agg = None
@@ -118,6 +127,11 @@ def resume_worklog(db: SessionDep,
                    resume_time: datetime.time = Query(default_factory=lambda: datetime.datetime.now().time(),
                                                       alias="resume_time"),
                    ) -> WorkLogResponse:
+    worklog = WorkLogs.get(db, worklog_id)
+    if worklog is None:
+        raise HTTPException(status_code=404, detail="Worklog not found or already resumed")
+    if worklog.UserID != current_user.UserID:
+        raise HTTPException(status_code=403, detail="Este registro de trabajo no es tuyo")
     work_log = WorkLogs.resume_worklog(db, worklog_id, current_user.UserID, resume_time)
     if work_log is None:
         raise HTTPException(status_code=404, detail="Worklog not found or already resumed")
@@ -140,6 +154,8 @@ def end_worklog(db: SessionDep,
     worklog = WorkLogs.get(db, worklog_id)
     if worklog is None:
         raise HTTPException(status_code=404, detail="Worklog not found")
+    if worklog.UserID != current_user.UserID:
+        raise HTTPException(status_code=403, detail="Este registro de trabajo no es tuyo")
 
     ddate = datetime.datetime.today().date()
     if worklog.lines and 0 < delete_if_less_than_minutes < 60:

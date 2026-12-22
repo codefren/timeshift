@@ -213,11 +213,11 @@ class ShiftsService:
         shift_ids: List[int],
         current_user: Users
     ) -> List[Optional[Shifts]]:
-        """Cancel multiple shifts"""
+        """Cancel multiple shifts. Los que ya tienen fichajes asociados no se cancelan."""
         cancelled_shifts = []
         for shift_id in shift_ids:
             cancelled_shift = ShiftsService.get_shift_by_id(db, shift_id, current_user)
-            if cancelled_shift:
+            if cancelled_shift and not cancelled_shift.worklogs:
                 cancelled_shifts.append(cancelled_shift.soft_delete(db))
 
         return cancelled_shifts

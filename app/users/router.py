@@ -15,7 +15,7 @@ from SQLModels import (
     UserAddress,
     UserDepartments,
     UserPicture, UsersList, UserWeekHoursBalance, UserTotalHoursBalance,
-    WorkLogs
+    WorkLogs, Roles
 )
 from .models import UserResponse, UserCreation, UserCompleteResponse, UserUpdate, AppDataResponse, UsersWorkingSimple, \
     UserWorkedHoursResponse, UsersWorkedHoursArgs, UserDepartmentAssignment
@@ -28,6 +28,43 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
     responses={404: {"description": "Not found"}},
 )
+
+
+def _is_full_admin(permissions) -> bool:
+    return "view:All" in permissions
+
+
+def _get_managed_user(db: Session, current_user: Users, user_id: int) -> Users:
+    """Devuelve el usuario si current_user puede gestionarlo; 404/403 en caso contrario."""
+    model = Users.get(db, user_id)
+    if not model:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user_id not in current_user.get_manageable_users_ids(db):
+        raise HTTPException(status_code=403, detail="No tienes permiso para gestionar a este usuario")
+    return model
+
+
+def _check_role_assignment(db: Session, current_user: Users, role_name: Optional[str]) -> None:
+    """Solo un administrador puede conceder un rol de administrador."""
+    role = Roles.get_by_name(db, role_name) if role_name else None
+    if role and _is_full_admin({p.permission.PermissionName for p in role.permissions}) \
+            and not _is_full_admin(current_user.permissions):
+        raise HTTPException(status_code=403, detail="No tienes permiso para asignar este rol")
+
+
+def _restrict_user_ids(db: Session, current_user: Users,
+                       user_id: Optional[Union[int, List[int]]]) -> Union[int, List[int]]:
+    """Limita los usuarios consultados a uno mismo y a los que current_user gestiona."""
+    allowed = {current_user.UserID} | set(current_user.get_manageable_users_ids(db))
+    if user_id is None:
+        return sorted(allowed)
+    if isinstance(user_id, list):
+        ids = [uid for uid in user_id if uid in allowed]
+        if ids or not user_id:
+            return ids
+    elif user_id in allowed:
+        return user_id
+    raise HTTPException(status_code=403, detail="No tienes permiso para consultar las horas de este usuario")
 
 
 @router.get("/app-data/", response_model=AppDataResponse)
@@ -61,17 +98,24 @@ def change_user_state(user_id: int, db: Session, deactivate: bool = True) -> Use
                         picture=model.picture.load_bytes() if model.picture else UserPicture(UserID=model.UserID).create(db).load_bytes())
 
 @router.delete("/{user_id}/", response_model=UserResponse)
-def delete_user_by_id(user_id: int, db: SessionDep):
+def delete_user_by_id(user_id: int, db: SessionDep,
+                      current_user: Users = Depends(require_permission("manage:Users"))):
+    target = _get_managed_user(db, current_user, user_id)
+    if _is_full_admin(target.permissions) and not _is_full_admin(current_user.permissions):
+        raise HTTPException(status_code=403, detail="No tienes permiso para dar de baja a un administrador")
     return change_user_state(user_id, db, True)
 
 @router.post("/activate/{user_id}/", response_model=UserResponse)
-def activate_user_by_id(user_id: int, db: SessionDep):
+def activate_user_by_id(user_id: int, db: SessionDep,
+                        current_user: Users = Depends(require_permission("manage:Users"))):
+    _get_managed_user(db, current_user, user_id)
     return change_user_state(user_id, db, False)
 
 @router.get("/", response_model=UsersList)
 def get_users(db: SessionDep,
               params: PaginationDep,
               filters: UsersFiltersDep,
+              current_user: Users = Depends(require_permission("view:All")),
               ) -> UsersList:
     params.order = desc if params.order == "desc" else asc
     return Users.list(db, params, filters)
@@ -81,10 +125,40 @@ def create_user(db: SessionDep,
                 user: UserCreation,
                 current_user: Users = Depends(require_permission("manage:Users")),
                 ):
+    _check_role_assignment(db, current_user, user.detail.RoleName)
     return user.create(db)
 
 @router.put("/", response_model=UserCompleteResponse)
-def update_user(db: SessionDep, user: UserUpdate):
+def update_user(db: SessionDep, user: UserUpdate, current_user: Users = Depends(get_current_user)):
+    """
+    Cada usuario puede editar su propio perfil. Para editar a otros hace falta manage:Users
+    y que estén en su ámbito. El rol, el email de acceso, los departamentos y la supervisión
+    solo los cambia quien tiene manage:Users.
+    """
+    can_manage = current_user.has_permission("manage:Users")
+    if user.UserID == current_user.UserID:
+        target = current_user
+    elif can_manage:
+        target = _get_managed_user(db, current_user, user.UserID)
+    else:
+        raise HTTPException(status_code=403, detail="No tienes permiso para editar a este usuario")
+
+    detail = user.detail
+    new_email = detail is not None and detail.Email is not None and detail.Email != target.Email
+    if not can_manage and detail is not None and (
+            new_email or detail.RoleName or detail.Departments or detail.SupervisorEmails
+            or detail.SubordinatesEmails or detail.ScheduleName):
+        raise HTTPException(status_code=403,
+                            detail="No tienes permiso para cambiar el email, el rol, los departamentos ni la supervisión")
+
+    # Quien no es administrador no puede hacerse con la cuenta de uno.
+    if (user.Password or new_email or (detail is not None and detail.RoleName)) \
+            and target.UserID != current_user.UserID \
+            and _is_full_admin(target.permissions) and not _is_full_admin(current_user.permissions):
+        raise HTTPException(status_code=403, detail="No tienes permiso para cambiar el acceso de un administrador")
+    if detail is not None:
+        _check_role_assignment(db, current_user, detail.RoleName)
+
     return user.update_user(db)
 
 
@@ -120,6 +194,7 @@ def get_worked_hours(db: SessionDep,
     data = UsersWorkedHoursArgs(start_date=start_date,
                                 end_date=end_date,
                                 user_id=user_id)
+    data.user_id = _restrict_user_ids(db, user, data.user_id)
 
     if data.start_date > data.end_date:
         raise HTTPException(status_code=400, detail="Start date must be before end date")
@@ -158,6 +233,7 @@ def get_detailed_worked_hours(db: SessionDep,
                                 end_date=end_date,
                                 user_id=user_id,
                                 period=period)
+    data.user_id = _restrict_user_ids(db, user, data.user_id)
 
     if data.start_date > data.end_date:
         raise HTTPException(status_code=400, detail="Start date must be before end date")
@@ -305,8 +381,6 @@ def get_user_by_id(db: SessionDep,
     user_id = user_id or user.UserID
     log = logging.getLogger(__name__)
     log.debug(f"Getting user by id {user_id}")
-    model = Users.get(db, user_id)
-    if not model:
-        raise HTTPException(status_code=404, detail="User not found")
+    model = user if user_id == user.UserID else _get_managed_user(db, user, user_id)
     log.debug(f"User by id {user_id} obtained")
     return UserCompleteResponse.from_users(db, model)
