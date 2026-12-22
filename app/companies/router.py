@@ -26,8 +26,11 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
+# La estructura de la empresa solo la modifica un administrador (view:All).
+ADMIN_ONLY = [Depends(require_permission("view:All"))]
 
-@router.post("/", response_model=Companies)
+
+@router.post("/", response_model=Companies, dependencies=ADMIN_ONLY)
 def create_company(db: SessionDep,
                    company: Companies,
                    ):
@@ -45,7 +48,7 @@ def create_company(db: SessionDep,
     return company
 
 
-@router.post("/{company_id}/departments/", response_model=DepartmentsResponse)
+@router.post("/{company_id}/departments/", response_model=DepartmentsResponse, dependencies=ADMIN_ONLY)
 def create_department(db: SessionDep,
                       company_id: int,
                       dept: DepartmentCreation):
@@ -224,7 +227,7 @@ def get_viewable_departments(db: SessionDep,
                             current_user: Users = Depends(get_current_user)):
     return Departments.get_viewable_departments(db, current_user)
 
-@router.put("/{company_id}/", response_model=Companies)
+@router.put("/{company_id}/", response_model=Companies, dependencies=ADMIN_ONLY)
 def update_company(db: SessionDep,
                    company_id: int,
                    company: CompanyUpdate):
@@ -235,7 +238,7 @@ def update_company(db: SessionDep,
     log.debug(f"Company {company_id} updated")
     return company
 
-@router.put("/{company_id}/departments/{dept_id}/", response_model=DepartmentsResponse)
+@router.put("/{company_id}/departments/{dept_id}/", response_model=DepartmentsResponse, dependencies=ADMIN_ONLY)
 def update_department(db: SessionDep,
                       company_id: int,
                       dept_id: int,
@@ -258,7 +261,7 @@ def update_department_force_location(db: SessionDep,
     return dept.update(db, ForceLocation=payload.ForceLocation)
 
 
-@router.delete("/{company_id}/", response_model=Companies)
+@router.delete("/{company_id}/", response_model=Companies, dependencies=ADMIN_ONLY)
 def delete_company(db: SessionDep,
                    company_id: int,
                    ):
@@ -271,7 +274,7 @@ def delete_company(db: SessionDep,
     log.debug(f"Company {company_id} deactivated")
     return company
 
-@router.delete("/{company_id}/departments/{dept_id}/", response_model=Departments)
+@router.delete("/{company_id}/departments/{dept_id}/", response_model=Departments, dependencies=ADMIN_ONLY)
 def delete_department(db: SessionDep,
                       company_id: int,
                       dept_id: int,

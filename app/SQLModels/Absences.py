@@ -48,12 +48,33 @@ class Holidays(SQLModel, table=True):
                   date_to: datetime.date,
                   company_id: int | None = None,
                   location_id: int | None = None) -> Sequence[Self]:
-        q = select(cls).where(cls.Date.between(date_from, date_to))
+        """Festivos del rango. Los recurrentes se repiten, con la fecha de cada año, en todos
+        los años del rango; esas repeticiones no se guardan y conservan el HolidayID original."""
+        q = select(cls).where(cls.Date.between(date_from, date_to) | (cls.IsRecurring == True))  # noqa: E712
         if company_id is not None:
             q = q.where((cls.CompanyID == company_id) | (cls.CompanyID == None))  # noqa: E711
         if location_id is not None:
             q = q.where((cls.LocationID == location_id) | (cls.LocationID == None))  # noqa: E711
-        return db.exec(q).all()
+        rows = db.exec(q).all()
+
+        def key(name, day, h):
+            return name, day, h.CompanyID, h.LocationID
+
+        result = [h for h in rows if date_from <= h.Date <= date_to]
+        seen = {key(h.Name, h.Date, h) for h in result}
+        for h in rows:
+            if not h.IsRecurring:
+                continue
+            for year in range(date_from.year, date_to.year + 1):
+                try:
+                    day = h.Date.replace(year=year)
+                except ValueError:  # 29 de febrero en año no bisiesto
+                    continue
+                if not date_from <= day <= date_to or key(h.Name, day, h) in seen:
+                    continue
+                seen.add(key(h.Name, day, h))
+                result.append(cls(**{**h.model_dump(), "Date": day}))
+        return sorted(result, key=lambda h: h.Date)
 
     @classmethod
     def exists(cls, db: Session, holiday_id: int) -> bool:

@@ -2,7 +2,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import desc, asc
 
-from dependencies import SessionDep, get_current_user, LocationFiltersDep, PaginationDep
+from dependencies import SessionDep, get_current_user, LocationFiltersDep, PaginationDep, require_permission
 from SQLModels import (
     Locations, LocationList
 )
@@ -15,8 +15,11 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
+# La estructura de la empresa solo la modifica un administrador (view:All).
+ADMIN_ONLY = [Depends(require_permission("view:All"))]
 
-@router.post("/", response_model=Locations)
+
+@router.post("/", response_model=Locations, dependencies=ADMIN_ONLY)
 def create_location(db: SessionDep,
                     location: LocationCreate,
                     ):
@@ -26,7 +29,7 @@ def create_location(db: SessionDep,
     log.debug(f"Location {location.LocationName} created")
     return location
 
-@router.put("/{loc_id}/", response_model=Locations)
+@router.put("/{loc_id}/", response_model=Locations, dependencies=ADMIN_ONLY)
 def update_location(db: SessionDep,
                     loc_id: int,
                     loc: LocationUpdate):
@@ -37,7 +40,7 @@ def update_location(db: SessionDep,
     log.debug(f"Location {loc_id} updated")
     return location
 
-@router.delete("/{loc_id}/", response_model=Locations)
+@router.delete("/{loc_id}/", response_model=Locations, dependencies=ADMIN_ONLY)
 def delete_location(db: SessionDep,
                     loc_id: int,
                     ):

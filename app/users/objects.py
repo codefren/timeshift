@@ -1,3 +1,4 @@
+import json
 from enum import Enum
 from pydantic import BaseModel, Field, field_validator
 from pydantic.types import PastDate
@@ -16,7 +17,7 @@ class UsersWorkedHoursArgs(BaseModel):
         if v is None:
             return None
         if isinstance(v, str):
-            return [int(x) for x in eval(v)] if v.startswith('[') else int(v)
+            return [int(x) for x in json.loads(v)] if v.startswith('[') else int(v)
         return v
 
 class WorkedHoursPeriods(str, Enum):

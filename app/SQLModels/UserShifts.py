@@ -142,8 +142,9 @@ class Shifts(SQLModel, table=True):
                     Shifts.Status != ShiftStatus.Canceled,
                     or_(
                         and_(Shifts.StartTime <= self.EndTime, Shifts.StartTime >= self.StartTime),
-                        and_(Shifts.EndTime <= self.EndTime, Shifts.EndTime >= self.StartTime)
-
+                        and_(Shifts.EndTime <= self.EndTime, Shifts.EndTime >= self.StartTime),
+                        # El turno existente contiene por completo al nuevo
+                        and_(Shifts.StartTime <= self.StartTime, Shifts.EndTime >= self.EndTime)
                         )
                     )
             )

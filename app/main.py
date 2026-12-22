@@ -266,11 +266,14 @@ async def verify_user_token(token: str):
 def read_users_me(current_user: Users = Depends(get_current_user)):
     return current_user
 
-_STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+_STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))
 
 @app.get("/{file_path:path}", include_in_schema=False)
 async def read_static(file_path: str):
-    static_file = os.path.join(_STATIC_DIR, file_path)
+    static_file = os.path.realpath(os.path.join(_STATIC_DIR, file_path))
+    # Nunca servir nada fuera de static/ (p. ej. "../main.py" o una ruta absoluta)
+    if static_file != _STATIC_DIR and not static_file.startswith(_STATIC_DIR + os.sep):
+        raise HTTPException(status_code=404, detail="Not found")
     if os.path.isfile(static_file):
         return FileResponse(static_file)
 
